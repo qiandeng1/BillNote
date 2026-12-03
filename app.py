@@ -42,7 +42,6 @@ def health():
 @app.post("/api/transactions")
 def receive_transaction():
     payload = request.get_json(silent=True)
-    print(payload)
     if not isinstance(payload, dict):
         return jsonify(error="请求体必须是 JSON 对象"), 400
     with connect_db() as connection:
