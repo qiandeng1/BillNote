@@ -19,6 +19,6 @@ python app.py
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:5000/api/transactions -ContentType 'application/json' -Body '{"amount":12.5,"currency":"CNY","merchant":"测试商户"}'
 ```
 
-`POST /api/transactions` 接受 JSON 对象并保存请求信息；`GET /health` 检查服务状态。网页每 5 秒刷新并展示最近 100 条。数据位于 `data/debug.sqlite3`。调用 `POST /debug/clear` 清空记录。
+`POST /api/transactions` 接受 JSON 并同时保存原始请求与规范账单；`GET /health` 检查服务状态。规范账单字段对应 Excel 明细：分类（默认待分类）、交易说明、收/支、金额、时间。网页每 5 秒刷新并展示最近 100 条，表格列标题固定可见，下面完整展开请求头和原始请求体。数据位于 `data/debug.sqlite3`。调用 `POST /debug/clear` 清空调试请求。
 
 此版本仅用于可信局域网联调，不含登录或 API 鉴权，不要暴露到公网，也不要发送真实凭据。
