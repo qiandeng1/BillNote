@@ -82,32 +82,38 @@ def parse_amount(value):
 def normalize_payload(payload):
     # 把快捷指令的标准字段和通知字段统一成同一组账单字段。
     amount = parse_amount(payload.get("amount"))
-    raw_currency = str(payload.get("currency") or "CNY").strip()
-    currency = "CNY" if raw_currency in ("人民币", "RMB", "¥", "￥") else raw_currency.upper()
-    if not re.fullmatch(r"[A-Z]{3}", currency):
-        raise ValueError("currency 必须为三位币种代码")
+    currency = str(payload.get("currency")).strip()
+    raw_type = str(payload.get("transaction_type")).strip().lower()
+    if raw_type in ("支出", "消费", "expense", "支出"):
+        raw_type = "expense"
+    elif raw_type in ("收入", "income"):
+        raw_type = "income"
+    else:
+        raise ValueError("type只能是:支出/收入")
 
-    raw_type = str(payload.get("type") or payload.get("transaction_type") or "expense").strip().lower()
-    if raw_type in ("支出", "消费", "expense", "支出"): raw_type = "expense"
-    elif raw_type in ("收入", "income"): raw_type = "income"
-    else: raise ValueError("type 只能是 expense/income 或 支出/收入")
-
-    raw_time = payload.get("occurred_at") or payload.get("time")
-    if not raw_time: raise ValueError("缺少 occurred_at/time")
+    raw_time = payload.get("time")
+    if not raw_time:
+        raise ValueError("缺少time")
     if isinstance(raw_time, (int, float)):
         occurred = datetime.fromtimestamp(raw_time, tz=timezone.utc)
     else:
         time_text = str(raw_time).strip()
         time_text = re.sub(r"^(\d{4})年(\d{1,2})月(\d{1,2})日\s*", r"\1-\2-\3 ", time_text)
         time_text = time_text.replace("年", "-").replace("月", "-").replace("日", "")
-        try: occurred = datetime.fromisoformat(time_text)
+        try:
+            occurred = datetime.fromisoformat(time_text)
         except ValueError:
             for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"):
-                try: occurred = datetime.strptime(time_text, fmt); break
-                except ValueError: occurred = None
-            if occurred is None: raise ValueError("time/occurred_at 时间格式无法解析")
+                try:
+                    occurred = datetime.strptime(time_text, fmt)
+                    break
+                except ValueError:
+                    occurred = None
+            if occurred is None:
+                raise ValueError("time/occurred_at 时间格式无法解析")
         # 通知文本时间通常没有时区，按中国标准时间解释，再统一保存为 UTC。
-        if occurred.tzinfo is None: occurred = occurred.replace(tzinfo=timezone(timedelta(hours=8)))
+        if occurred.tzinfo is None:
+            occurred = occurred.replace(tzinfo=timezone(timedelta(hours=8)))
 
     merchant = payload.get("merchant")
     note = payload.get("note")
@@ -133,6 +139,7 @@ def health():
 def receive_transaction():
     # 校验并规范化后，在同一数据库事务中保存原始请求和结构化账单。
     payload = request.get_json(silent=True)
+    print(payload)
     if not isinstance(payload, dict):
         return jsonify(error="请求体必须是 JSON 对象"), 400
     try:
@@ -159,7 +166,8 @@ def receive_transaction():
 def index():
     # 调试页同时展示规范字段和原始请求，便于核对解析结果。
     with connect_db() as connection:
-        rows = connection.execute("SELECT r.*, t.amount, t.currency, t.merchant, t.transaction_type, t.occurred_at, t.note, t.category, t.description FROM requests r LEFT JOIN transactions t ON t.request_id=r.id ORDER BY r.id DESC LIMIT 100").fetchall()
+        rows = connection.execute(
+            "SELECT r.*, t.amount, t.currency, t.merchant, t.transaction_type, t.occurred_at, t.note, t.category, t.description FROM requests r LEFT JOIN transactions t ON t.request_id=r.id ORDER BY r.id DESC LIMIT 100").fetchall()
     return render_template_string(PAGE, items=[dict(row) for row in rows], count=len(rows))
 
 
@@ -172,7 +180,6 @@ def clear_debug_data():
 
 
 PAGE = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="5"><title>BillNote API 调试台</title><style>body{font:15px system-ui,sans-serif;max-width:1100px;margin:32px auto;padding:0 16px;background:#f5f7fa;color:#202833}h1{margin-bottom:4px}.muted{color:#657080}.card{background:white;border:1px solid #dfe4ea;border-radius:10px;padding:16px;margin:14px 0;overflow:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f7fa;padding:12px;border-radius:6px}code{background:#eaf0f6;padding:2px 5px;border-radius:4px}table{width:100%;border-collapse:collapse;background:white}th,td{text-align:left;padding:9px;border-bottom:1px solid #dfe4ea}</style></head><body><h1>BillNote API 调试台</h1><div class="muted">最近 {{ count }} 条请求 · 每 5 秒自动刷新</div><p>接口：<code>POST /api/transactions</code>　健康检查：<code>GET /health</code></p><table><thead><tr><th>ID</th><th>金额</th><th>币种</th><th>商户</th><th>收/支</th><th>分类</th><th>交易说明</th><th>发生时间</th></tr></thead><tbody>{% for item in items %}<tr><td>{{ item.id }}</td><td>{{ item.amount or '未解析' }}</td><td>{{ item.currency or '' }}</td><td>{{ item.merchant or '' }}</td><td>{{ '支出' if item.transaction_type == 'expense' else ('收入' if item.transaction_type == 'income' else '') }}</td><td>{{ item.category or '' }}</td><td>{{ item.description or '' }}</td><td>{{ item.occurred_at or item.received_at }}</td></tr>{% else %}<tr><td colspan="8">还没有收到请求。</td></tr>{% endfor %}</tbody></table>{% for item in items %}<section class="card"><strong>原始请求 #{{ item.id }} · {{ item.method }} {{ item.path }}</strong><div class="muted">接收时间（UTC）：{{ item.received_at }}</div><h3>原始请求体</h3><pre>{{ item.body }}</pre><h3>请求头</h3><pre>{{ item.headers }}</pre></section>{% endfor %}</body></html>"""
-
 
 initialize_db()
 
