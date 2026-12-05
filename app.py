@@ -84,48 +84,36 @@ def normalize_payload(payload):
     amount = parse_amount(payload.get("amount"))
     currency = str(payload.get("currency")).strip()
     raw_type = str(payload.get("transaction_type")).strip().lower()
+    merchant = payload.get("merchant")
+    note = payload.get("note")
     if raw_type in ("支出", "消费", "expense", "支出"):
         raw_type = "expense"
     elif raw_type in ("收入", "income"):
         raw_type = "income"
     else:
         raise ValueError("type只能是:支出/收入")
-
     raw_time = payload.get("time")
     if not raw_time:
         raise ValueError("缺少time")
     if isinstance(raw_time, (int, float)):
-        occurred = datetime.fromtimestamp(raw_time, tz=timezone.utc)
+        # 如果输入已经是 Unix 时间戳，直接转换为整数秒。
+        occurred = int(raw_time)
     else:
         time_text = str(raw_time).strip()
-        time_text = re.sub(r"^(\d{4})年(\d{1,2})月(\d{1,2})日\s*", r"\1-\2-\3 ", time_text)
-        time_text = time_text.replace("年", "-").replace("月", "-").replace("日", "")
         try:
-            occurred = datetime.fromisoformat(time_text)
+            time_text = datetime.strptime(time_text, '%Y年%m月%d日 %H: %M')
+            time_text = int(time_text.timestamp())
         except ValueError:
-            for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"):
-                try:
-                    occurred = datetime.strptime(time_text, fmt)
-                    break
-                except ValueError:
-                    occurred = None
-            if occurred is None:
-                raise ValueError("time/occurred_at 时间格式无法解析")
-        # 通知文本时间通常没有时区，按中国标准时间解释，再统一保存为 UTC。
-        if occurred.tzinfo is None:
-            occurred = occurred.replace(tzinfo=timezone(timedelta(hours=8)))
-
-    merchant = payload.get("merchant")
-    note = payload.get("note")
-    if not note:
-        note = payload.get("description")
-    if not merchant and note:
-        match = re.search(r"您在(.+?)有一笔", str(note))
-        if match: merchant = match.group(1)
+            raise ValueError("time 时间格式无法解析")
+        occurred = time_text
     return {
-        "amount": amount, "currency": currency, "merchant": merchant,
-        "type": raw_type, "occurred_at": occurred.astimezone(timezone.utc).isoformat(),
-        "note": note, "category": str(payload.get("category") or "待分类"),
+        "amount": amount,
+        "currency": currency,
+        "merchant": merchant,
+        "type": raw_type,
+        "occurred_at": occurred,
+        "note": note,
+        "category": str(payload.get("category") or "待分类"),
         "description": str(note or merchant or ""),
     }
 
